@@ -79,7 +79,7 @@ header .who button{background:none;border:0;color:#e2c290;text-decoration:underl
  <h2 class="sec"><span>لم تُرسل بعد</span><span class="hint" id="pc"></span></h2>
  <div class="card" id="pend"></div>
  <details style="margin-top:14px"><summary class="hint" style="cursor:pointer;padding:8px 0">الفواتير المرسلة سابقاً</summary><div class="card" id="sent"></div></details>
- <div class="sendbar"><button class="btn pri" id="sendBtn" style="width:100%;min-height:56px;font-size:17px">إرسال للمحاسب</button><p class="hint" style="text-align:center;margin:6px 0 0">يُنشئ ملفاً ترسله للمحاسب على الواتساب. الفواتير محفوظة على هذا الجوال فقط.</p></div>
+ <div class="sendbar"><button class="btn pri" id="sendBtn" style="width:100%;min-height:56px;font-size:17px">إرسال للمحاسب</button><p class="hint" id="sendNote" style="text-align:center;margin:6px 0 0">يُنشئ ملفاً ترسله للمحاسب على الواتساب. الفواتير محفوظة على هذا الجوال فقط.</p></div>
 </section>
 </main>
 
@@ -98,6 +98,9 @@ const nowLocal=()=>{const d=new Date();return{date:d.getFullYear()+'-'+p2(d.getM
 const FRAMED=(()=>{try{return window.self!==window.top}catch(e){return true}})();
 let DL=null;try{if(window.claude&&typeof window.claude.use==='function')window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}catch(e){}
 $('#logo').src=LOGO;
+/* direct sending: the link the owner shares carries the company mailbox (Google Drive) and the send key */
+const SK='uhad_field_sync';let SY=null;try{SY=JSON.parse(localStorage.getItem(SK)||'null')}catch(e){}
+(()=>{const h=new URLSearchParams(location.hash.slice(1));const u=h.get('s'),k=h.get('k');if(u&&k&&/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){SY={url:u,k};try{localStorage.setItem(SK,JSON.stringify(SY))}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}})();
 
 let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3500)};
 const ask=m=>new Promise(r=>{$('#cfmT').textContent=m;$('#cfm').hidden=false;$('#cfmY').onclick=()=>{$('#cfm').hidden=true;r(true)};$('#cfmN').onclick=()=>{$('#cfm').hidden=true;r(false)}});
@@ -138,7 +141,8 @@ $('#fInv').addEventListener('submit',async ev=>{
  if(!shots.length)return toast('صوّر الفاتورة أولاً');if(!desc)return toast('اكتب البيان');
  const id='f'+uid(),imgs=[];for(const d of shots){const k='fi_'+uid();await IMG.put(k,d);imgs.push(k)}
  S.items.unshift({id,...nowLocal(),desc,by:S.name,imgs,sent:''});save();
- shots=[];renderThumbs();$('#desc').value='';renderList();toast('تم حفظ الفاتورة — أرسلها للمحاسب عند الانتهاء');
+ shots=[];renderThumbs();$('#desc').value='';renderList();
+ if(SY){toast('تم حفظ الفاتورة — جاري الإرسال…');sendDirect(false)}else toast('تم حفظ الفاتورة — أرسلها للمحاسب عند الانتهاء');
 });
 
 /* lists */
@@ -148,7 +152,7 @@ async function renderList(){
  $('#pc').textContent=P.length+' فاتورة';
  $('#pend').innerHTML=P.length?(await Promise.all(P.map(i=>itemHTML(i,true)))).join(''):'<p class="hint" style="margin:0;text-align:center;padding:12px">لا توجد فواتير بانتظار الإرسال</p>';
  $('#sent').innerHTML=D.length?(await Promise.all(D.map(i=>itemHTML(i,false)))).join(''):'<p class="hint" style="margin:0">لا يوجد</p>';
- $('#sendBtn').textContent=P.length?`إرسال للمحاسب (${P.length})`:'إرسال للمحاسب';$('#sendBtn').disabled=!P.length;$('#sendBtn').style.opacity=P.length?1:.5;
+ if(!sending)$('#sendBtn').textContent=P.length?`${SY?'إرسال الآن':'إرسال للمحاسب'} (${P.length})`:(SY?'كل الفواتير اتبعتت ✓':'إرسال للمحاسب');if($('#sendNote'))$('#sendNote').textContent=SY?'الفواتير بتوصل للمحاسب مباشرة أول ما تحفظها. لو مفيش نت بتستنى وتتبعت لوحدها.':'يُنشئ ملفاً ترسله للمحاسب على الواتساب. الفواتير محفوظة على هذا الجوال فقط.';$('#sendBtn').disabled=!P.length;$('#sendBtn').style.opacity=P.length?1:.5;
 }
 document.addEventListener('click',async ev=>{
  const d=ev.target.closest('[data-del]'),r=ev.target.closest('[data-re]');
@@ -162,7 +166,24 @@ async function saveFile(name,blob){
  if(!FRAMED&&navigator.canShare){const f=new File([blob],name,{type:'application/json'});if(navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return true}catch(e){if(e&&e.name==='AbortError')return false}}}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);return true;
 }
+let sending=false;
+async function sendDirect(quiet){
+ if(!SY||sending)return false;const P=S.items.filter(i=>!i.sent);if(!P.length)return true;
+ if(!navigator.onLine){if(!quiet)toast('مفيش نت — الفواتير محفوظة وهتتبعت لوحدها لما النت يرجع');return false}
+ sending=true;const b=$('#sendBtn');b.disabled=true;let ok=0,fail=0;
+ for(const it of P){b.textContent=`جاري الإرسال… ${ok+fail+1}/${P.length}`;
+  try{const imgs=[];for(const k of it.imgs){const v=await IMG.get(k);if(okImg(v))imgs.push(v)}
+   const r=await fetch(SY.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'send',key:SY.k,entry:{id:it.id,date:it.date,time:it.time,desc:it.desc,by:it.by,imgs}})});
+   const j=await r.json();if(!j.ok)throw new Error(j.error||'fail');const n=nowLocal();it.sent=n.date+' '+n.time;save();ok++}
+  catch(e){fail++}}
+ sending=false;renderList();
+ if(ok&&!fail)toast(`تم إرسال ${ok} فاتورة للمحاسب ✓`);
+ else if(fail)toast(ok?`اتبعت ${ok} واتبقى ${fail} — هتتبعت لوحدها لما النت يتحسن`:'تعذّر الإرسال — الفواتير محفوظة وهتتبعت لوحدها لما النت يرجع');
+ return !fail;
+}
+addEventListener('online',()=>sendDirect(true));setInterval(()=>sendDirect(true),120000);
 $('#sendBtn').onclick=async()=>{
+ if(SY)return sendDirect(false);
  const P=S.items.filter(i=>!i.sent);if(!P.length)return;
  const entries=[];for(const it of P){const imgs=[];for(const k of it.imgs){const v=await IMG.get(k);if(okImg(v))imgs.push(v)}entries.push({id:it.id,date:it.date,time:it.time,desc:it.desc,by:it.by,imgs})}
  const n=nowLocal(),name=`فواتير ${S.name} ${n.date} ${n.time.replace(':','')}.json`.replace(/[^\p{L}\p{N} ._-]/gu,'');
@@ -170,13 +191,13 @@ $('#sendBtn').onclick=async()=>{
  const ok=await saveFile(name,blob);if(!ok)return;
  if(await ask(`هل أرسلت الملف للمحاسب؟ (${P.length} فاتورة)\nاختر «نعم» بعد إرساله على الواتساب لنقلها إلى «المرسلة».`)){const stamp=n.date+' '+n.time;P.forEach(i=>i.sent=stamp);save();renderList();toast('تم — الفواتير في قائمة المرسلة')}
 };
-screen();
+screen();sendDirect(true);
 }
 </script>
 <script>
 /* ---------- Arabic / English interface ---------- */
 const I18N=(()=>{
- const D={"لا": "No", "تم": "Done", "نعم": "Yes", "حذف": "Delete", "اسمك": "Your name", "اختر": "Choose", "صورة": "image(s)", "إعادة": "Resend", "تغيير": "Change", "المدخل": "Entered by", "البيان": "Description", "أُرسلت": "sent", "فواتير": "invoices", "فاتورة": "invoices", "المرسلة": "Sent", "لا يوجد": "None", "أهلاً بك": "Welcome", "حذف الصورة": "Delete image", "حفظ ومتابعة": "Save and continue", "اكتب البيان": "Enter the description", "حفظ الفاتورة": "Save invoice", "لم تُرسل بعد": "Not sent yet", "إرسال للمحاسب": "Send to accountant", "صورة الفاتورة": "Invoice image", "تصوير الفاتورة": "Photograph invoice", "إدخال الفواتير": "Invoice Entry", "تصوير صفحة أخرى": "Photograph another page", "تعذّر حفظ الملف": "Could not save the file", "تم حفظ الفاتورة": "Invoice saved", "ماذا تخص الفاتورة؟": "What is the invoice for?", "تعذّرت قراءة الصورة": "Could not read the image", "صوّر الفاتورة أولاً": "Photograph the invoice first", "أو اختر صورة من المعرض": "or choose a photo from the gallery", "تعذّر الحفظ على الجوال": "Could not save on the phone", "اتحاد المشرق للمقاولات": "Eastern Union Contracting", "هل أرسلت الملف للمحاسب؟": "Did you send the file to the accountant?", "الفواتير المرسلة سابقاً": "Previously sent invoices", "أُعيدت إلى قائمة الإرسال": "moved back to the send list", "الفواتير في قائمة المرسلة": "invoices are in the Sent list", "أرسلها للمحاسب عند الانتهاء": "Send them to the accountant when you finish", "حذف هذه الفاتورة من الجوال؟": "Delete this invoice from the phone?", "لا توجد فواتير بانتظار الإرسال": "No invoices waiting to be sent", "يمكن أكثر من صورة للفاتورة الواحدة": "You can add several photos per invoice", "بعد إرساله على الواتساب لنقلها إلى": "after sending it on WhatsApp to move them to", "اكتب اسمك مرة واحدة، وسيُسجَّل مع كل فاتورة ترسلها": "Enter your name once; it will be recorded with every invoice you send", "يُنشئ ملفاً ترسله للمحاسب على الواتساب. الفواتير محفوظة على هذا الجوال فقط": "Creates a file you send to the accountant on WhatsApp. Invoices are stored on this phone only", "شعار اتحاد المشرق للمقاولات": "Eastern Union Contracting logo", "عربي": "عربي", "مثال: ديزل للحفار في موقع الهدا، 500 لتر": "e.g. Diesel for the excavator at Al-Hada site, 500 L", "مثال": "e.g."};
+ const D={"لا": "No", "تم": "Done", "نعم": "Yes", "حذف": "Delete", "اسمك": "Your name", "اختر": "Choose", "صورة": "image(s)", "إعادة": "Resend", "تغيير": "Change", "المدخل": "Entered by", "البيان": "Description", "أُرسلت": "sent", "فواتير": "invoices", "فاتورة": "invoices", "المرسلة": "Sent", "لا يوجد": "None", "أهلاً بك": "Welcome", "حذف الصورة": "Delete image", "حفظ ومتابعة": "Save and continue", "اكتب البيان": "Enter the description", "حفظ الفاتورة": "Save invoice", "لم تُرسل بعد": "Not sent yet", "إرسال للمحاسب": "Send to accountant", "صورة الفاتورة": "Invoice image", "تصوير الفاتورة": "Photograph invoice", "إدخال الفواتير": "Invoice Entry", "تصوير صفحة أخرى": "Photograph another page", "تعذّر حفظ الملف": "Could not save the file", "تم حفظ الفاتورة": "Invoice saved", "ماذا تخص الفاتورة؟": "What is the invoice for?", "تعذّرت قراءة الصورة": "Could not read the image", "صوّر الفاتورة أولاً": "Photograph the invoice first", "أو اختر صورة من المعرض": "or choose a photo from the gallery", "تعذّر الحفظ على الجوال": "Could not save on the phone", "اتحاد المشرق للمقاولات": "Eastern Union Contracting", "هل أرسلت الملف للمحاسب؟": "Did you send the file to the accountant?", "الفواتير المرسلة سابقاً": "Previously sent invoices", "أُعيدت إلى قائمة الإرسال": "moved back to the send list", "الفواتير في قائمة المرسلة": "invoices are in the Sent list", "أرسلها للمحاسب عند الانتهاء": "Send them to the accountant when you finish", "حذف هذه الفاتورة من الجوال؟": "Delete this invoice from the phone?", "لا توجد فواتير بانتظار الإرسال": "No invoices waiting to be sent", "يمكن أكثر من صورة للفاتورة الواحدة": "You can add several photos per invoice", "بعد إرساله على الواتساب لنقلها إلى": "after sending it on WhatsApp to move them to", "اكتب اسمك مرة واحدة، وسيُسجَّل مع كل فاتورة ترسلها": "Enter your name once; it will be recorded with every invoice you send", "يُنشئ ملفاً ترسله للمحاسب على الواتساب. الفواتير محفوظة على هذا الجوال فقط": "Creates a file you send to the accountant on WhatsApp. Invoices are stored on this phone only", "شعار اتحاد المشرق للمقاولات": "Eastern Union Contracting logo", "عربي": "عربي", "مثال: ديزل للحفار في موقع الهدا، 500 لتر": "e.g. Diesel for the excavator at Al-Hada site, 500 L", "مثال": "e.g.", "إرسال الآن": "Send now", "كل الفواتير اتبعتت": "All invoices sent", "جاري الإرسال": "Sending", "تم إرسال": "Sent", "فاتورة للمحاسب": "invoices to the accountant", "تم حفظ الفاتورة — جاري الإرسال": "Invoice saved — sending", "الفواتير بتوصل للمحاسب مباشرة أول ما تحفظها. لو مفيش نت بتستنى وتتبعت لوحدها.": "Invoices reach the accountant as soon as you save them. Without internet they wait and send automatically.", "مفيش نت — الفواتير محفوظة وهتتبعت لوحدها لما النت يرجع": "No internet — invoices are saved and will send automatically when it's back", "تعذّر الإرسال — الفواتير محفوظة وهتتبعت لوحدها لما النت يرجع": "Sending failed — invoices are saved and will send automatically when the internet is back", "اتبعت": "Sent", "واتبقى": "and remaining", "هتتبعت لوحدها لما النت يتحسن": "will send automatically when the connection improves"};
  const AR=/[؀-ۿ]/,RUN=/[؀-ۿ](?:[؀-ۿ\s\/.ـ]*[؀-ۿ])?/g,cache=new Map();
  let lang=localStorage.getItem('uhad_lang')==='en'?'en':'ar';
  const on=()=>lang==='en';
